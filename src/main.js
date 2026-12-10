@@ -105,7 +105,22 @@ const UNREAD_JS = `(() => {
 // tries to open a new window is treated as an external link and handed to the
 // user's default browser.
 const IN_APP_HOST_RX =
-  /(^|\.)(login\.microsoftonline\.com|login\.microsoft\.com|login\.live\.com|microsoftonline\.com|aadcdn\.msftauth\.net|msauth\.net|outlook\.office\.com|outlook\.office365\.com|outlook\.live\.com|office\.com|office365\.com|microsoft365\.com|accounts\.google\.com|accounts\.youtube\.com|mail\.google\.com|google\.com|gstatic\.com)$/i;
+  /(^|\.)(login\.microsoftonline\.com|login\.microsoft\.com|login\.live\.com|microsoftonline\.com|aadcdn\.msftauth\.net|msauth\.net|outlook\.office\.com|outlook\.office365\.com|outlook\.live\.com|office\.com|office365\.com|microsoft365\.com|accounts\.google\.com|accounts\.youtube\.com|mail\.google\.com|gstatic\.com)$/i;
+
+// Gmail wraps message links as https://www.google.com/url?q=<real url>, and
+// Outlook can wrap them in safelinks. Unwrap those so the real target is what
+// gets classified and handed to the browser.
+function unwrapRedirect(u) {
+  const google = /(^|\.)google\.[a-z.]+$/i.test(u.hostname) && u.pathname === '/url';
+  const safelinks = /(^|\.)safelinks\.protection\.outlook\.com$/i.test(u.hostname);
+  if (!google && !safelinks) return u;
+  const inner = u.searchParams.get('q') || u.searchParams.get('url');
+  if (!inner) return u;
+  try {
+    const t = new URL(inner);
+    return (t.protocol === 'http:' || t.protocol === 'https:') ? t : u;
+  } catch { return u; }
+}
 
 // Decide whether a URL belongs to Google (needs the plain Chrome UA).
 function isGoogleUrl(url) {
@@ -535,7 +550,7 @@ function createAccountView(account) {
   // Keep auth/SSO popups inside the app; everything else -> default browser.
   wc.setWindowOpenHandler(({ url: target }) => {
     let u;
-    try { u = new URL(target); } catch { return { action: 'deny' }; }
+    try { u = unwrapRedirect(new URL(target)); } catch { return { action: 'deny' }; }
     if (IN_APP_HOST_RX.test(u.hostname)) {
       return {
         action: 'allow',
@@ -550,7 +565,7 @@ function createAccountView(account) {
         },
       };
     }
-    if (u.protocol === 'http:' || u.protocol === 'https:') shell.openExternal(target);
+    if (u.protocol === 'http:' || u.protocol === 'https:') shell.openExternal(u.href);
     return { action: 'deny' };
   });
 
